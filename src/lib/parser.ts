@@ -1,4 +1,4 @@
-import { readdir, readFile } from 'fs/promises';
+import { readdir, readFile, stat, realpath } from 'fs/promises';
 import { join, basename } from 'path';
 import matter from 'gray-matter';
 import {
@@ -91,18 +91,37 @@ function extractInlineTags(content: string): string[] {
 async function collectMarkdownFiles(
   vaultPath: string,
   subdir = '',
+  visited: Set<string> = new Set(),
 ): Promise<string[]> {
   const results: string[] = [];
   const dirPath = join(vaultPath, subdir);
+
+  let realDir: string;
+  try {
+    realDir = await realpath(dirPath);
+  } catch {
+    return results;
+  }
+  if (visited.has(realDir)) return results;
+  visited.add(realDir);
+
   const entries = await readdir(dirPath, { withFileTypes: true });
 
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue;
-    if (entry.isDirectory() && EXCLUDED_DIRS.has(entry.name)) continue;
+    if (EXCLUDED_DIRS.has(entry.name)) continue;
 
     const relPath = subdir ? `${subdir}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) {
-      results.push(...await collectMarkdownFiles(vaultPath, relPath));
+    let isDir = entry.isDirectory();
+    if (!isDir && entry.isSymbolicLink()) {
+      try {
+        isDir = (await stat(join(dirPath, entry.name))).isDirectory();
+      } catch {
+        continue;
+      }
+    }
+    if (isDir) {
+      results.push(...await collectMarkdownFiles(vaultPath, relPath, visited));
     } else if (entry.name.endsWith('.md')) {
       results.push(relPath);
     }
